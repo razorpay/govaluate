@@ -22,7 +22,8 @@ type stageTypeCheck func(value interface{}) bool
 type stageCombinedTypeCheck func(left interface{}, right interface{}) bool
 
 type evaluationStage struct {
-	symbol OperatorSymbol
+	symbol              OperatorSymbol
+	optimizerIdentifier bool
 
 	leftStage, rightStage *evaluationStage
 
@@ -57,11 +58,20 @@ func (this *evaluationStage) swapWith(other *evaluationStage) {
 func (this *evaluationStage) setToNonStage(other evaluationStage) {
 
 	this.symbol = other.symbol
+	this.optimizerIdentifier = other.optimizerIdentifier
 	this.operator = other.operator
 	this.leftTypeCheck = other.leftTypeCheck
 	this.rightTypeCheck = other.rightTypeCheck
 	this.typeCheck = other.typeCheck
 	this.typeErrorFormat = other.typeErrorFormat
+}
+
+func (stage *evaluationStage) isOptimizerIdentifier() bool {
+	// Parentheses wrap a single operand in a NOOP stage.
+	for stage != nil && stage.symbol == NOOP && stage.rightStage != nil {
+		stage = stage.rightStage
+	}
+	return stage != nil && stage.optimizerIdentifier
 }
 
 func (this *evaluationStage) isShortCircuitable() bool {
@@ -416,6 +426,31 @@ func separatorStage(left interface{}, right interface{}, parameters Parameters) 
 	}
 
 	return ret, nil
+}
+
+// Only direct Optimizer identifier comparisons use this operator. The list can
+// be shared across evaluations, so never normalize its elements in place.
+func makeIdentifierComparison(symbol OperatorSymbol) evaluationOperator {
+	compare := stageSymbolMap[symbol]
+	return func(left, right interface{}, parameters Parameters) (interface{}, error) {
+		id, ok := left.(string)
+		if !ok {
+			return compare(left, right, parameters)
+		}
+		if symbol == IN || symbol == NOTIN {
+			id = strings.ToLower(id)
+			for _, item := range right.([]interface{}) {
+				if value, ok := item.(string); ok && id == strings.ToLower(value) {
+					return symbol == IN, nil
+				}
+			}
+			return symbol == NOTIN, nil
+		}
+		if value, ok := right.(string); ok {
+			return compare(strings.ToLower(id), strings.ToLower(value), parameters)
+		}
+		return compare(left, right, parameters)
+	}
 }
 
 func inStage(left interface{}, right interface{}, parameters Parameters) (interface{}, error) {

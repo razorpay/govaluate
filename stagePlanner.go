@@ -276,13 +276,24 @@ func planPrecedenceLevel(
 		}
 
 		checks = findTypeChecks(symbol)
+		operator := stageSymbolMap[symbol]
+		switch symbol {
+		case EQ, NEQ:
+			if leftStage.isOptimizerIdentifier() || rightStage.isOptimizerIdentifier() {
+				operator = makeIdentifierComparison(symbol)
+			}
+		case IN, NOTIN:
+			if leftStage.isOptimizerIdentifier() {
+				operator = makeIdentifierComparison(symbol)
+			}
+		}
 
 		return &evaluationStage{
 
 			symbol:     symbol,
 			leftStage:  leftStage,
 			rightStage: rightStage,
-			operator:   stageSymbolMap[symbol],
+			operator:   operator,
 
 			leftTypeCheck:   checks.left,
 			rightTypeCheck:  checks.right,
@@ -419,7 +430,13 @@ func planValue(stream *tokenStream) (*evaluationStage, error) {
 		return nil, nil
 
 	case VARIABLE:
-		operator = makeParameterStage(token.Value.(string))
+		name := token.Value.(string)
+		stage := &evaluationStage{operator: makeParameterStage(name)}
+		switch name {
+		case "$payment.optimizer_identifier_1", "$payment.optimizer_identifier_2", "$payment.optimizer_identifier_3":
+			stage.optimizerIdentifier = true
+		}
+		return stage, nil
 
 	case NUMERIC:
 		fallthrough
